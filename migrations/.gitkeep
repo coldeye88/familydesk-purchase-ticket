@@ -1,1 +1,0 @@
-# Placeholder so `sqlx::migrate!` resolves before T007 adds real migrations.

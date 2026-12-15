@@ -1,19 +1,26 @@
-//! Binary entry point: logging, state, listener.
+//! Binary entry point: configuration, pool, logging, listener.
 
-use hello_axum::{app, state::AppState};
+use hello_axum::config::Config;
+use hello_axum::state::AppState;
+use hello_axum::{app, init_tracing};
+use sqlx::postgres::PgPoolOptions;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
+    // FR-019: configuration comes from the environment and fails fast when incomplete.
+    let config = Config::from_env()?;
 
-    // Phase 2 (T011, T012) replaces this with `Config::from_env()` and a real `AppState`
-    // holding the PgPool and JWT key.
-    let router = app(AppState);
+    init_tracing(&config.log_filter);
+
+    let pool = PgPoolOptions::new()
+        .max_connections(10)
+        .connect(&config.database_url)
+        .await?;
+
+    let router = app(AppState::new(pool, &config));
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await?;
-    tracing::info!("listening on {}", listener.local_addr()?);
+    tracing::info!(address = %listener.local_addr()?, "listening");
 
     axum::serve(listener, router).await?;
     Ok(())
