@@ -120,7 +120,7 @@ one or more history entries.
 ## State machine
 
 The single authoritative definition lives in
-`familydesk-backend/src/domain/transition.rs` (R6). Identical table:
+`src/domain/transition.rs` (R6). Identical table:
 
 | Action | From | To | Who | Precondition |
 | --- | --- | --- | --- | --- |

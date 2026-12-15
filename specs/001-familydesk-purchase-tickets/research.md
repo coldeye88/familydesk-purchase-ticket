@@ -201,7 +201,7 @@ up for sign-off. **The user approved the full list on 2026-12-15.**
 - `rustc 1.100.1`, `cargo 1.100.1` installed locally; the parent crate uses
   `edition = "2024"`.
 - **PostgreSQL 17 runs on the user's VPS**, not locally. The connection string is supplied
-  later by the user in `familydesk-backend/.env` as `DATABASE_URL`. Nothing in the repo
+  later by the user in `.env` at the repository root as `DATABASE_URL`. Nothing in the repo
   hardcodes it (FR-019).
 - **Docker is not used for this project.** No container harness in the plan or the
   quickstart.

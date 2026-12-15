@@ -2,7 +2,48 @@
 name = "hello-axum"
 version = "0.1.0"
 edition = "2024"
+description = "FamilyDesk — family purchase request ticketing backend MVP"
+publish = false
+
+[lib]
+name = "hello_axum"
+path = "src/lib.rs"
+
+[[bin]]
+name = "hello-axum"
+path = "src/main.rs"
 
 [dependencies]
+# Dependencies approved in research.md R14 (2026-12-15).
 axum = "0.8.9"
 tokio = { version = "1.54.2", features = ["full"] }
+sqlx = { version = "0.8", features = [
+    "postgres",
+    "runtime-tokio",
+    "tls-rustls",
+    "chrono",
+    "uuid",
+    "migrate",
+] }
+argon2 = "0.5"
+jsonwebtoken = "9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+tower-http = { version = "0.6", features = ["trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+dotenvy = "0.15"
+rand = "0.8"
+
+[dev-dependencies]
+reqwest = { version = "0.12", features = ["json"] }
+tokio-test = "0.4"
+
+# TODO(T052): drop this allow once every phase uses its crates.
+# Phase 1 is a skeleton, so most dependencies are declared but not yet referenced.
+# `cargo`'s `unused_dependencies` lint is not affected by `-D warnings`.
+[lints.cargo]
+unused_dependencies = "allow"

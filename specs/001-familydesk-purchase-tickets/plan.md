@@ -108,21 +108,23 @@ specs/001-familydesk-purchase-tickets/
 
 ### Source Code (repository root)
 
-The request mandates a **new directory**, `familydesk-backend/`, so this is a standalone
-crate beside the existing `hello-axum` playground. Nothing in `hello-axum`'s `src/` or
-`Cargo.toml` changes.
+Single crate at the **repository root** — no subdirectory. The existing `hello-axum` demo
+(`src/main.rs` with a `Hello, world!` route) is replaced by the FamilyDesk entry point; the
+package name stays `hello-axum` and `Cargo.toml` gains the approved dependencies.
 
 ```text
-familydesk-backend/
-├── Cargo.toml
+hello-axum/
+├── Cargo.toml                   # Existing crate + approved dependencies
+├── Cargo.lock                   # Committed
 ├── .env.example                 # Placeholders only
+├── .gitignore                   # Includes .env
 ├── README.md                    # Setup, env vars, every endpoint with samples
 ├── migrations/
 │   ├── 0001_init.sql            # Enums, tables, indexes, triggers, grants
 │   └── 0002_seed_users.sql      # admin, alice, bob (Argon2id hashes)
 ├── src/
 │   ├── main.rs                  # Binary: config, pool, router, serve
-│   ├── lib.rs                   # Crate root: re-exports `app()` for tests
+│   ├── lib.rs                   # Crate root: `app()` for tests
 │   ├── config.rs                # Env loading + validation (fails fast)
 │   ├── state.rs                 # AppState { pool, jwt_secret, ttl }
 │   ├── error.rs                 # ApiError -> IntoResponse, closed code set
@@ -154,11 +156,11 @@ familydesk-backend/
     └── api_auth.rs              # Login success/failure, unauthenticated access
 ```
 
-**Structure Decision**: Single-crate web service in a new `familydesk-backend/` directory,
-split by responsibility (`api` → `domain` → `db`) so the transition rule and the
-authorization newtypes are isolated from HTTP and SQL. A workspace was considered and
-rejected: the request says work only in the new directory, and adding a workspace member
-would edit the parent `Cargo.toml`.
+**Structure Decision**: Single-crate web service at the repository root, split by
+responsibility (`api` → `domain` → `db`) so the transition rule and the authorization
+newtypes are isolated from HTTP and SQL. No workspace, no subdirectory: the user overrode the
+original "new `familydesk-backend/` directory" scope constraint, so the code lives directly in
+`/src`. The crate keeps the name `hello-axum` because renaming it was not requested.
 
 ## Phase 0: Research
 

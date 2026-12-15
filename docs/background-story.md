@@ -19,7 +19,8 @@ Example ticket: "Lego Star Wars", Rp450.000, MEDIUM, reason "Birthday gift", cre
 </context>
 
 <scope>
-- Work only in a new directory: `familydesk-backend/`
+- Work directly in the repository root (`src/`, `migrations/`, `tests/`, `Cargo.toml`). Do NOT create a
+  `familydesk-backend/` subdirectory.
 - Do NOT create or modify any frontend code.
 - Do NOT implement WhatsApp notifications, comments, budget tracking, or Redis. These are out of scope for the MVP.
 </scope>

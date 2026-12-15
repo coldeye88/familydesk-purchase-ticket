@@ -38,8 +38,9 @@ IP. That is the one external dependency in this feature.
 
 ## 2. Configure the environment
 
+All commands run from the **repository root** (there is no subdirectory):
+
 ```bash
-cd familydesk-backend
 cp .env.example .env
 ```
 
