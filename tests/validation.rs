@@ -236,3 +236,150 @@ async fn per_page_is_clamped_to_one_hundred() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["meta"]["per_page"], 100, "{body}");
 }
+
+// ===========================================================================
+// T033 — rejecting a ticket requires a real reason (FR-015)
+// ===========================================================================
+
+/// Create a ticket as `bob` and return its id.
+async fn create_pending(app: &common::TestApp) -> String {
+    let token = app.token_for("bob").await;
+    let (status, body) = app
+        .post_json(
+            "/api/v1/tickets",
+            Some(&token),
+            json!({
+                "item_name": "Lego Star Wars",
+                "price_idr": 450_000,
+                "priority": "MEDIUM",
+                "reason": "Birthday gift",
+            }),
+        )
+        .await;
+
+    assert_eq!(status, 201, "{body}");
+    body["id"].as_str().expect("id").to_owned()
+}
+
+/// Current status of a ticket, read as `bob`.
+async fn ticket_status(app: &common::TestApp, id: &str) -> String {
+    let token = app.token_for("bob").await;
+    let (code, body) = app
+        .get(&format!("/api/v1/tickets/{id}"), Some(&token))
+        .await;
+    assert_eq!(code, 200, "{body}");
+    body["status"].as_str().unwrap_or("MISSING").to_owned()
+}
+
+#[tokio::test]
+async fn reject_without_a_reason_is_refused() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let admin = app.token_for("admin").await;
+    let id = create_pending(&app).await;
+
+    for body in [
+        json!({}),
+        json!({ "reason": "" }),
+        json!({ "reason": "   " }),
+        json!({ "reason": "\n\t " }),
+    ] {
+        let (status, response) = app
+            .post_json(
+                &format!("/api/v1/tickets/{id}/reject"),
+                Some(&admin),
+                body.clone(),
+            )
+            .await;
+
+        assert_eq!(status, 400, "{body} -> {response}");
+        assert_eq!(response["error"]["code"], "VALIDATION_ERROR", "{response}");
+        assert_eq!(
+            ticket_status(&app, &id).await,
+            "PENDING",
+            "{body} changed the ticket"
+        );
+    }
+}
+
+#[tokio::test]
+async fn reject_with_an_overlong_reason_is_refused() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let admin = app.token_for("admin").await;
+    let id = create_pending(&app).await;
+
+    let (status, response) = app
+        .post_json(
+            &format!("/api/v1/tickets/{id}/reject"),
+            Some(&admin),
+            json!({ "reason": "r".repeat(1001) }),
+        )
+        .await;
+
+    assert_eq!(status, 400, "{response}");
+    assert_eq!(response["error"]["code"], "VALIDATION_ERROR", "{response}");
+    assert_eq!(ticket_status(&app, &id).await, "PENDING");
+}
+
+#[tokio::test]
+async fn reject_with_a_reason_succeeds_and_is_readable_by_the_owner() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let admin = app.token_for("admin").await;
+    let bob = app.token_for("bob").await;
+    let id = create_pending(&app).await;
+
+    let (status, body) = app
+        .post_json(
+            &format!("/api/v1/tickets/{id}/reject"),
+            Some(&admin),
+            json!({ "reason": "  Already bought a gift this month.  " }),
+        )
+        .await;
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["status"], "REJECTED");
+    // Stored trimmed.
+    assert_eq!(
+        body["rejection_reason"],
+        "Already bought a gift this month."
+    );
+
+    let (code, owner_view) = app.get(&format!("/api/v1/tickets/{id}"), Some(&bob)).await;
+    assert_eq!(code, 200, "{owner_view}");
+    assert_eq!(
+        owner_view["rejection_reason"],
+        "Already bought a gift this month."
+    );
+}
+
+#[tokio::test]
+async fn a_refused_rejection_leaves_no_reason_behind() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let admin = app.token_for("admin").await;
+    let id = create_pending(&app).await;
+
+    let (code, _) = app
+        .post_json(
+            &format!("/api/v1/tickets/{id}/reject"),
+            Some(&admin),
+            json!({ "reason": "" }),
+        )
+        .await;
+    assert_eq!(code, 400);
+
+    let bob = app.token_for("bob").await;
+    let (_, body) = app.get(&format!("/api/v1/tickets/{id}"), Some(&bob)).await;
+    assert!(body["rejection_reason"].is_null(), "{body}");
+    assert_eq!(body["history"].as_array().map(Vec::len), Some(1), "{body}");
+}

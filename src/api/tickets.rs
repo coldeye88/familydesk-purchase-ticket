@@ -6,17 +6,18 @@ use axum::Router;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::get;
+use axum::routing::{get, post};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::api::dto::{
-    CreateTicketRequest, HistoryEntryDto, Page, RequesterRef, TicketDetail, TicketListQuery,
-    TicketSummary, validation_from_json_rejection, validation_from_path_rejection,
+    CreateTicketRequest, HistoryEntryDto, Page, RejectTicketRequest, RequesterRef, TicketDetail,
+    TicketListQuery, TicketSummary, validation_from_json_rejection, validation_from_path_rejection,
     validation_from_query_rejection,
 };
-use crate::auth::extractor::AuthUser;
+use crate::auth::extractor::{AdminUser, AuthUser};
 use crate::db::tickets::{self as tickets_db, HistoryRow, TicketRow, TicketScope};
+use crate::domain::status::{Action, TicketStatus};
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -24,7 +25,14 @@ use crate::state::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/tickets", get(list_tickets).post(create_ticket))
+        // Static `pending` is matched before the `{id}` parameter route.
+        .route("/tickets/pending", get(list_pending))
         .route("/tickets/{id}", get(get_ticket))
+        .route("/tickets/{id}/approve", post(approve_ticket))
+        .route("/tickets/{id}/reject", post(reject_ticket))
+        .route("/tickets/{id}/start-purchase", post(start_purchase))
+        .route("/tickets/{id}/complete", post(complete_ticket))
+        .route("/tickets/{id}/cancel", post(cancel_ticket))
 }
 
 // ---------------------------------------------------------------------------
@@ -91,9 +99,130 @@ async fn get_ticket(
     Ok(Json(detail_from(&state.pool, row).await?))
 }
 
+/// `GET /api/v1/tickets/pending` — the Admin's decision queue (T038, FR-007).
+///
+/// Always filtered to `PENDING`, regardless of any `status` query parameter.
+async fn list_pending(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    query: Result<Query<TicketListQuery>, QueryRejection>,
+) -> Result<Json<Page<TicketSummary>>, ApiError> {
+    let Query(query) = query.map_err(validation_from_query_rejection)?;
+
+    let (rows, total) = tickets_db::list_tickets(
+        &state.pool,
+        TicketScope::All,
+        Some(TicketStatus::Pending),
+        query.per_page(),
+        query.offset(),
+    )
+    .await?;
+
+    Ok(Json(Page::new(
+        rows.into_iter().map(summary_from).collect(),
+        total,
+        query.page(),
+        query.per_page(),
+    )))
+}
+
+/// `POST /api/v1/tickets/{id}/approve` — `PENDING` to `APPROVED` (T036, FR-012).
+async fn approve_ticket(
+    State(state): State<AppState>,
+    admin: AdminUser,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Result<Json<TicketDetail>, ApiError> {
+    let Path(id) = path.map_err(validation_from_path_rejection)?;
+
+    let row =
+        tickets_db::apply_transition(&state.pool, id, Action::Approve, admin.id, None).await?;
+
+    Ok(Json(detail_from(&state.pool, row).await?))
+}
+
+/// `POST /api/v1/tickets/{id}/reject` — `PENDING` to `REJECTED`, reason required (T037).
+async fn reject_ticket(
+    State(state): State<AppState>,
+    admin: AdminUser,
+    path: Result<Path<Uuid>, PathRejection>,
+    payload: Result<Json<RejectTicketRequest>, JsonRejection>,
+) -> Result<Json<TicketDetail>, ApiError> {
+    let Path(id) = path.map_err(validation_from_path_rejection)?;
+    let Json(request) = payload.map_err(validation_from_json_rejection)?;
+    request.validate()?;
+
+    let row = tickets_db::apply_transition(
+        &state.pool,
+        id,
+        Action::Reject,
+        admin.id,
+        Some(request.reason_trimmed()),
+    )
+    .await?;
+
+    Ok(Json(detail_from(&state.pool, row).await?))
+}
+
+/// `POST /api/v1/tickets/{id}/cancel` — the **owning requester** withdraws a `PENDING` ticket
+/// (T047, FR-014).
+///
+/// Ownership is checked before the transition: anyone who is not the owner gets `404`, so the
+/// ticket's existence stays hidden. An Admin may cancel a ticket they own and nothing else —
+/// cancellation is not an admin privilege.
+async fn cancel_ticket(
+    State(state): State<AppState>,
+    user: AuthUser,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Result<Json<TicketDetail>, ApiError> {
+    let Path(id) = path.map_err(validation_from_path_rejection)?;
+
+    let not_found = || ApiError::NotFound("no ticket with that identifier".to_owned());
+
+    let row = tickets_db::get_ticket(&state.pool, id)
+        .await?
+        .ok_or_else(not_found)?;
+
+    if row.requester_id != user.id {
+        return Err(not_found());
+    }
+
+    let updated =
+        tickets_db::apply_transition(&state.pool, id, Action::Cancel, user.id, None).await?;
+
+    Ok(Json(detail_from(&state.pool, updated).await?))
+}
+
 // ---------------------------------------------------------------------------
 // Visibility and mapping
 // ---------------------------------------------------------------------------
+
+/// `POST /api/v1/tickets/{id}/start-purchase` — `APPROVED` to `IN_PROGRESS` (T042).
+async fn start_purchase(
+    State(state): State<AppState>,
+    admin: AdminUser,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Result<Json<TicketDetail>, ApiError> {
+    let Path(id) = path.map_err(validation_from_path_rejection)?;
+
+    let row = tickets_db::apply_transition(&state.pool, id, Action::StartPurchase, admin.id, None)
+        .await?;
+
+    Ok(Json(detail_from(&state.pool, row).await?))
+}
+
+/// `POST /api/v1/tickets/{id}/complete` — `IN_PROGRESS` to `COMPLETED` (T043).
+async fn complete_ticket(
+    State(state): State<AppState>,
+    admin: AdminUser,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Result<Json<TicketDetail>, ApiError> {
+    let Path(id) = path.map_err(validation_from_path_rejection)?;
+
+    let row =
+        tickets_db::apply_transition(&state.pool, id, Action::Complete, admin.id, None).await?;
+
+    Ok(Json(detail_from(&state.pool, row).await?))
+}
 
 /// Load a ticket the caller is allowed to see, or `404 NOT_FOUND`.
 ///

@@ -137,17 +137,17 @@ calling any of these gets `403`.
 
 ### Tests for User Story 2 ⚠️
 
-- [ ] T032 [P] [US2] Extend `tests/transitions.rs` — `PENDING`+approve → `200 APPROVED` with a new history entry; `APPROVED`/`IN_PROGRESS`/`COMPLETED`/`REJECTED`/`CANCELLED` + approve → `409 INVALID_TRANSITION` with status **and** history length unchanged; the same sweep for reject.
-- [ ] T033 [P] [US2] Extend `tests/validation.rs` — reject with `{}`, `{"reason":""}`, and `{"reason":"   "}` each return `400 VALIDATION_ERROR` and leave the ticket `PENDING`; reject with a real reason returns `200`, sets `rejection_reason`, and the owner can read it on detail.
-- [ ] T034 [P] [US2] Extend `tests/authz.rs` — `REQUESTER` calling approve, reject, and the pending queue all return `403 FORBIDDEN` and change nothing; `ADMIN` succeeds.
+- [x] T032 [P] [US2] Extend `tests/transitions.rs` — `PENDING`+approve → `200 APPROVED` with a new history entry; `APPROVED`/`IN_PROGRESS`/`COMPLETED`/`REJECTED`/`CANCELLED` + approve → `409 INVALID_TRANSITION` with status **and** history length unchanged; the same sweep for reject.
+- [x] T033 [P] [US2] Extend `tests/validation.rs` — reject with `{}`, `{"reason":""}`, and `{"reason":"   "}` each return `400 VALIDATION_ERROR` and leave the ticket `PENDING`; reject with a real reason returns `200`, sets `rejection_reason`, and the owner can read it on detail.
+- [x] T034 [P] [US2] Extend `tests/authz.rs` — `REQUESTER` calling approve, reject, and the pending queue all return `403 FORBIDDEN` and change nothing; `ADMIN` succeeds.
 
 ### Implementation for User Story 2
 
-- [ ] T035 [US2] Implement `src/db/tickets.rs::apply_transition` — the shared compare-and-swap writer (research.md R6): resolve the target via `domain::transition::next_status`, run `UPDATE tickets SET status = $new, updated_at = now() WHERE id = $id AND status = $expected`, and inside the **same transaction** insert the `ticket_history` row (`from_status`, `to_status`, `actor_id`, `note`). Zero affected rows → roll back and return `ApiError::InvalidTransition`. Depends on T015, T021.
-- [ ] T036 [US2] Implement `POST /api/v1/tickets/{id}/approve` in `src/api/tickets.rs` — `AdminUser` only; `PENDING → APPROVED`; return `200 TicketDetail` (FR-010, FR-012). Depends on T035.
-- [ ] T037 [US2] Implement `POST /api/v1/tickets/{id}/reject` in `src/api/tickets.rs` — `AdminUser` only; require a trimmed non-empty `reason`, store it as `rejection_reason` and as the history `note`; `PENDING → REJECTED` (FR-013, FR-015). Depends on T035.
-- [ ] T038 [US2] Implement `GET /api/v1/tickets/pending` in `src/api/tickets.rs` — `AdminUser` only; always filtered to `status = PENDING`, paginated, newest first (FR-007). Depends on T021.
-- [ ] T039 [US2] Register the US2 routes in `src/api/mod.rs`. Verify Axum matches the static `/tickets/pending` before the `/tickets/{id}` parameter route.
+- [x] T035 [US2] Implement `src/db/tickets.rs::apply_transition` — the shared compare-and-swap writer (research.md R6): resolve the target via `domain::transition::next_status`, run `UPDATE tickets SET status = $new, updated_at = now() WHERE id = $id AND status = $expected`, and inside the **same transaction** insert the `ticket_history` row (`from_status`, `to_status`, `actor_id`, `note`). Zero affected rows → roll back and return `ApiError::InvalidTransition`. Depends on T015, T021.
+- [x] T036 [US2] Implement `POST /api/v1/tickets/{id}/approve` in `src/api/tickets.rs` — `AdminUser` only; `PENDING → APPROVED`; return `200 TicketDetail` (FR-010, FR-012). Depends on T035.
+- [x] T037 [US2] Implement `POST /api/v1/tickets/{id}/reject` in `src/api/tickets.rs` — `AdminUser` only; require a trimmed non-empty `reason`, store it as `rejection_reason` and as the history `note`; `PENDING → REJECTED` (FR-013, FR-015). Depends on T035.
+- [x] T038 [US2] Implement `GET /api/v1/tickets/pending` in `src/api/tickets.rs` — `AdminUser` only; always filtered to `status = PENDING`, paginated, newest first (FR-007). Depends on T021.
+- [x] T039 [US2] Register the US2 routes in `src/api/mod.rs`. Verify Axum matches the static `/tickets/pending` before the `/tickets/{id}` parameter route.
 
 **Checkpoint**: US1 and US2 both work independently.
 
@@ -163,14 +163,14 @@ either on a `PENDING` ticket returns `409`.
 
 ### Tests for User Story 3 ⚠️
 
-- [ ] T040 [P] [US3] Extend `tests/transitions.rs` — `APPROVED`+start-purchase → `200 IN_PROGRESS`; `IN_PROGRESS`+complete → `200 COMPLETED`; `PENDING`/`COMPLETED`/`REJECTED`/`CANCELLED` + either action → `409` with state and history unchanged; the full `PENDING → APPROVED → IN_PROGRESS → COMPLETED` walk yields exactly 4 ordered history entries.
-- [ ] T041 [P] [US3] Extend `tests/authz.rs` — `REQUESTER` calling start-purchase and complete returns `403` and changes nothing.
+- [x] T040 [P] [US3] Extend `tests/transitions.rs` — `APPROVED`+start-purchase → `200 IN_PROGRESS`; `IN_PROGRESS`+complete → `200 COMPLETED`; `PENDING`/`COMPLETED`/`REJECTED`/`CANCELLED` + either action → `409` with state and history unchanged; the full `PENDING → APPROVED → IN_PROGRESS → COMPLETED` walk yields exactly 4 ordered history entries.
+- [x] T041 [P] [US3] Extend `tests/authz.rs` — `REQUESTER` calling start-purchase and complete returns `403` and changes nothing.
 
 ### Implementation for User Story 3
 
-- [ ] T042 [US3] Implement `POST /api/v1/tickets/{id}/start-purchase` in `src/api/tickets.rs` — `AdminUser` only; `APPROVED → IN_PROGRESS` via `apply_transition` (FR-010, FR-013). Depends on T035.
-- [ ] T043 [US3] Implement `POST /api/v1/tickets/{id}/complete` in `src/api/tickets.rs` — `AdminUser` only; `IN_PROGRESS → COMPLETED` via `apply_transition` (FR-010, FR-013). Depends on T035.
-- [ ] T044 [US3] Register the US3 routes in `src/api/mod.rs`.
+- [x] T042 [US3] Implement `POST /api/v1/tickets/{id}/start-purchase` in `src/api/tickets.rs` — `AdminUser` only; `APPROVED → IN_PROGRESS` via `apply_transition` (FR-010, FR-013). Depends on T035.
+- [x] T043 [US3] Implement `POST /api/v1/tickets/{id}/complete` in `src/api/tickets.rs` — `AdminUser` only; `IN_PROGRESS → COMPLETED` via `apply_transition` (FR-010, FR-013). Depends on T035.
+- [x] T044 [US3] Register the US3 routes in `src/api/mod.rs`.
 
 **Checkpoint**: US1, US2, and US3 all work independently; the main lifecycle is complete.
 
@@ -185,13 +185,13 @@ it → `404`; `bob` cancelling an approved ticket → `409`.
 
 ### Tests for User Story 4 ⚠️
 
-- [ ] T045 [P] [US4] Extend `tests/transitions.rs` — `PENDING`+cancel by the owner → `200 CANCELLED` with a history entry; `APPROVED`/`IN_PROGRESS`/`COMPLETED`/`REJECTED`/`CANCELLED` + cancel → `409` unchanged; a second cancel of a `CANCELLED` ticket → `409`.
-- [ ] T046 [P] [US4] Extend `tests/authz.rs` — `alice` cancelling `bob`'s ticket returns `404` (not `403`) and changes nothing; an `ADMIN` cancelling someone else's ticket is refused because cancel is requester-owned (FR-014).
+- [x] T045 [P] [US4] Extend `tests/transitions.rs` — `PENDING`+cancel by the owner → `200 CANCELLED` with a history entry; `APPROVED`/`IN_PROGRESS`/`COMPLETED`/`REJECTED`/`CANCELLED` + cancel → `409` unchanged; a second cancel of a `CANCELLED` ticket → `409`.
+- [x] T046 [P] [US4] Extend `tests/authz.rs` — `alice` cancelling `bob`'s ticket returns `404` (not `403`) and changes nothing; an `ADMIN` cancelling someone else's ticket is refused because cancel is requester-owned (FR-014).
 
 ### Implementation for User Story 4
 
-- [ ] T047 [US4] Implement `POST /api/v1/tickets/{id}/cancel` in `src/api/tickets.rs` — authenticated; load the ticket, require `requester_id == caller` (else `404`), then `PENDING → CANCELLED` via `apply_transition`, recording the caller as actor (FR-014). Depends on T035.
-- [ ] T048 [US4] Register the US4 route in `src/api/mod.rs`.
+- [x] T047 [US4] Implement `POST /api/v1/tickets/{id}/cancel` in `src/api/tickets.rs` — authenticated; load the ticket, require `requester_id == caller` (else `404`), then `PENDING → CANCELLED` via `apply_transition`, recording the caller as actor (FR-014). Depends on T035.
+- [x] T048 [US4] Register the US4 route in `src/api/mod.rs`.
 
 **Checkpoint**: All four action flows work independently.
 
@@ -207,11 +207,11 @@ and confirm four entries in chronological order with the correct actor on each.
 
 ### Tests for User Story 5 ⚠️
 
-- [ ] T049 [P] [US5] Write `tests/history.rs` — creation yields exactly one `null → PENDING` entry; a full approve/start/complete walk yields 4 entries in ascending `created_at` with the acting user on each; a `REJECTED` ticket's history `note` holds the rejection reason; refused transitions add nothing; concurrent approve calls on one pending ticket produce exactly one `200` and one `409` with exactly one new history row (research.md R6).
+- [x] T049 [P] [US5] Write `tests/history.rs` — creation yields exactly one `null → PENDING` entry; a full approve/start/complete walk yields 4 entries in ascending `created_at` with the acting user on each; a `REJECTED` ticket's history `note` holds the rejection reason; refused transitions add nothing; concurrent approve calls on one pending ticket produce exactly one `200` and one `409` with exactly one new history row (research.md R6).
 
 ### Implementation for User Story 5
 
-- [ ] T050 [US5] Implement `src/db/tickets.rs::load_history` refinement — return entries ordered by `created_at ASC, id ASC` with the actor's `display_name` joined in, and confirm `GET /api/v1/tickets/{id}` serialises the documented `TicketDetail.history` shape (FR-016). Depends on T021, T030.
+- [x] T050 [US5] Implement `src/db/tickets.rs::load_history` refinement — return entries ordered by `created_at ASC, id ASC` with the actor's `display_name` joined in, and confirm `GET /api/v1/tickets/{id}` serialises the documented `TicketDetail.history` shape (FR-016). Depends on T021, T030.
 
 **Checkpoint**: Audit trail is complete and proven.
 

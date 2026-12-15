@@ -9,8 +9,9 @@ use sqlx::{PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use crate::api::dto::CreateTicketRequest;
-use crate::domain::status::{TicketPriority, TicketStatus};
-use crate::error::ApiError;
+use crate::domain::status::{Action, TicketPriority, TicketStatus};
+use crate::domain::transition::next_status;
+use crate::error::{ApiError, FieldError};
 
 /// Which tickets a caller may see.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,6 +188,15 @@ pub async fn list_tickets(
 }
 
 /// Load a ticket's history, oldest first (FR-008, FR-016).
+///
+/// T050: the ordering is `created_at ASC, id ASC` and the actor's `display_name` is joined in
+/// here, so [`crate::api::tickets`] can map straight to the documented
+/// `TicketDetail.history` shape — `{ id, from_status, to_status, actor: { id, display_name },
+/// note, created_at }` — without a second lookup.
+///
+/// `created_at` defaults to `now()`, which Postgres fixes at transaction start. Each
+/// transition is its own transaction, so consecutive entries never share a timestamp; `id` is
+/// only a tiebreaker.
 pub async fn load_history(pool: &PgPool, ticket_id: Uuid) -> Result<Vec<HistoryRow>, ApiError> {
     sqlx::query_as::<_, HistoryRow>(
         "SELECT h.id,
@@ -206,4 +216,104 @@ pub async fn load_history(pool: &PgPool, ticket_id: Uuid) -> Result<Vec<HistoryR
     .fetch_all(pool)
     .await
     .map_err(ApiError::from)
+}
+
+/// Apply one lifecycle `action` to a ticket, or refuse without changing anything.
+///
+/// This is the **only** writer of `tickets.status` and the only writer of
+/// `ticket_history` outside ticket creation (T035, FR-010, FR-011, FR-016).
+///
+/// The target status comes from [`crate::domain::transition::next_status`]. Persistence then
+/// uses a compare-and-swap guard, `WHERE status = <the status we read>`, so a concurrent
+/// change wins the race and the loser gets `409` with nothing written: no status change, no
+/// history row. `note` becomes `rejection_reason` when rejecting and is `NULL` otherwise.
+pub async fn apply_transition(
+    pool: &PgPool,
+    ticket_id: Uuid,
+    action: Action,
+    actor_id: Uuid,
+    note: Option<&str>,
+) -> Result<TicketRow, ApiError> {
+    // FR-015: a rejection must carry a non-empty reason. Checked here as well as in the DTO
+    // and the database, so no future write path can skip it.
+    let note = note.map(str::trim).filter(|value| !value.is_empty());
+
+    if action == Action::Reject && note.is_none() {
+        return Err(ApiError::Validation(vec![FieldError::new(
+            "reason",
+            "is required when rejecting a ticket",
+        )]));
+    }
+
+    let rejection_reason = if action == Action::Reject { note } else { None };
+
+    let mut tx = pool.begin().await?;
+
+    let current: Option<TicketStatus> =
+        sqlx::query_scalar("SELECT status FROM tickets WHERE id = $1")
+            .bind(ticket_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+    let Some(current) = current else {
+        return Err(ApiError::NotFound(
+            "no ticket with that identifier".to_owned(),
+        ));
+    };
+
+    // The authoritative table decides; everything it refuses stops here.
+    let target = next_status(current, action).map_err(|error| ApiError::InvalidTransition {
+        current: error.current.to_string(),
+        action: error.action.to_string(),
+        message: error.message(),
+    })?;
+
+    // Compare-and-swap. Zero rows means another transaction already moved the ticket.
+    let affected = sqlx::query(
+        "UPDATE tickets
+            SET status = $1, rejection_reason = $2
+          WHERE id = $3 AND status = $4",
+    )
+    .bind(target)
+    .bind(rejection_reason)
+    .bind(ticket_id)
+    .bind(current)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+
+    if affected == 0 {
+        // Nothing was written: roll back so not even the read leaves a trace.
+        tx.rollback().await.ok();
+
+        return Err(ApiError::InvalidTransition {
+            current: current.to_string(),
+            action: action.to_string(),
+            message: format!(
+                "Ticket is {}; `{}` is not allowed (another change landed first).",
+                current, action
+            ),
+        });
+    }
+
+    sqlx::query(
+        "INSERT INTO ticket_history (ticket_id, from_status, to_status, actor_id, note)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(ticket_id)
+    .bind(current)
+    .bind(target)
+    .bind(actor_id)
+    .bind(note)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    get_ticket(pool, ticket_id).await?.ok_or_else(|| {
+        ApiError::internal_msg(
+            "apply_transition",
+            std::io::Error::other("ticket vanished after transition"),
+        )
+    })
 }

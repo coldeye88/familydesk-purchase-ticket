@@ -176,3 +176,275 @@ async fn requester_detailed_ticket_includes_history() {
     assert_eq!(history[0]["to_status"], "PENDING");
     assert_eq!(history[0]["actor"]["display_name"], "Bob");
 }
+
+// ===========================================================================
+// T034 — requesters are denied every admin action (FR-012, FR-013)
+// ===========================================================================
+
+#[tokio::test]
+async fn requester_cannot_approve() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let bob = app.token_for("bob").await;
+    let id = create_ticket(&app, &bob, "Lego Star Wars").await;
+
+    let (status, body) = app
+        .post_empty(&format!("/api/v1/tickets/{id}/approve"), Some(&bob))
+        .await;
+
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"]["code"], "FORBIDDEN");
+
+    let (_, view) = app.get(&format!("/api/v1/tickets/{id}"), Some(&bob)).await;
+    assert_eq!(view["status"], "PENDING", "status must not change");
+    assert_eq!(view["history"].as_array().map(Vec::len), Some(1));
+}
+
+#[tokio::test]
+async fn requester_cannot_reject() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let bob = app.token_for("bob").await;
+    let id = create_ticket(&app, &bob, "Lego Star Wars").await;
+
+    let (status, body) = app
+        .post_json(
+            &format!("/api/v1/tickets/{id}/reject"),
+            Some(&bob),
+            json!({ "reason": "I changed my mind" }),
+        )
+        .await;
+
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"]["code"], "FORBIDDEN");
+
+    let (_, view) = app.get(&format!("/api/v1/tickets/{id}"), Some(&bob)).await;
+    assert_eq!(view["status"], "PENDING");
+    assert!(view["rejection_reason"].is_null(), "{view}");
+}
+
+#[tokio::test]
+async fn requester_cannot_read_the_pending_queue() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let bob = app.token_for("bob").await;
+    create_ticket(&app, &bob, "Lego Star Wars").await;
+
+    let (status, body) = app.get("/api/v1/tickets/pending", Some(&bob)).await;
+
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"]["code"], "FORBIDDEN");
+}
+
+#[tokio::test]
+async fn admin_can_approve_and_see_the_pending_queue() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let bob = app.token_for("bob").await;
+    let alice = app.token_for("alice").await;
+    let admin = app.token_for("admin").await;
+
+    let first = create_ticket(&app, &bob, "Bob item").await;
+    create_ticket(&app, &alice, "Alice item").await;
+
+    let (status, queue) = app.get("/api/v1/tickets/pending", Some(&admin)).await;
+    assert_eq!(status, 200, "{queue}");
+    assert_eq!(queue["meta"]["total"], 2, "{queue}");
+
+    let (code, body) = app
+        .post_empty(&format!("/api/v1/tickets/{first}/approve"), Some(&admin))
+        .await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["status"], "APPROVED");
+
+    // Approved tickets leave the pending queue.
+    let (_, queue) = app.get("/api/v1/tickets/pending", Some(&admin)).await;
+    assert_eq!(queue["meta"]["total"], 1, "{queue}");
+    assert!(
+        !queue.to_string().contains("Bob item"),
+        "approved ticket still pending: {queue}"
+    );
+}
+
+#[tokio::test]
+async fn pending_queue_ignores_a_status_filter() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let bob = app.token_for("bob").await;
+    let admin = app.token_for("admin").await;
+    create_ticket(&app, &bob, "Lego Star Wars").await;
+
+    let (status, body) = app
+        .get("/api/v1/tickets/pending?status=APPROVED", Some(&admin))
+        .await;
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["meta"]["total"], 1, "must stay filtered to PENDING");
+}
+
+#[tokio::test]
+async fn admin_acting_on_a_missing_ticket_gets_404() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let admin = app.token_for("admin").await;
+    let missing = uuid::Uuid::new_v4();
+
+    let (status, body) = app
+        .post_empty(&format!("/api/v1/tickets/{missing}/approve"), Some(&admin))
+        .await;
+
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["error"]["code"], "NOT_FOUND");
+}
+
+// ===========================================================================
+// T041 — requesters are denied the purchase and completion steps (FR-013)
+// ===========================================================================
+
+#[tokio::test]
+async fn requester_cannot_start_purchase_or_complete() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let bob = app.token_for("bob").await;
+    let admin = app.token_for("admin").await;
+    let id = create_ticket(&app, &bob, "Lego Star Wars").await;
+
+    // Move it to APPROVED so the only thing blocking the requester is the role check.
+    let (code, body) = app
+        .post_empty(&format!("/api/v1/tickets/{id}/approve"), Some(&admin))
+        .await;
+    assert_eq!(code, 200, "{body}");
+
+    for action in ["start-purchase", "complete"] {
+        let (status, response) = app
+            .post_empty(&format!("/api/v1/tickets/{id}/{action}"), Some(&bob))
+            .await;
+
+        assert_eq!(status, 403, "{action} -> {response}");
+        assert_eq!(response["error"]["code"], "FORBIDDEN", "{response}");
+    }
+
+    let (_, view) = app.get(&format!("/api/v1/tickets/{id}"), Some(&bob)).await;
+    assert_eq!(view["status"], "APPROVED", "status must not change");
+    assert_eq!(view["history"].as_array().map(Vec::len), Some(2));
+}
+
+#[tokio::test]
+async fn admin_can_start_purchase_and_complete() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let bob = app.token_for("bob").await;
+    let admin = app.token_for("admin").await;
+    let id = create_ticket(&app, &bob, "Lego Star Wars").await;
+
+    for (action, expected) in [
+        ("approve", "APPROVED"),
+        ("start-purchase", "IN_PROGRESS"),
+        ("complete", "COMPLETED"),
+    ] {
+        let (status, body) = app
+            .post_empty(&format!("/api/v1/tickets/{id}/{action}"), Some(&admin))
+            .await;
+
+        assert_eq!(status, 200, "{action} -> {body}");
+        assert_eq!(body["status"], expected);
+    }
+}
+
+// ===========================================================================
+// T046 — cancellation is owner-only, not an admin privilege (FR-014)
+// ===========================================================================
+
+#[tokio::test]
+async fn another_requester_cannot_cancel_your_ticket() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let bob = app.token_for("bob").await;
+    let alice = app.token_for("alice").await;
+    let id = create_ticket(&app, &bob, "Lego Star Wars").await;
+
+    let (status, body) = app
+        .post_empty(&format!("/api/v1/tickets/{id}/cancel"), Some(&alice))
+        .await;
+
+    // 404, never 403 — existence is not disclosed.
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["error"]["code"], "NOT_FOUND");
+
+    let (_, view) = app.get(&format!("/api/v1/tickets/{id}"), Some(&bob)).await;
+    assert_eq!(view["status"], "PENDING", "must not change");
+    assert_eq!(view["history"].as_array().map(Vec::len), Some(1));
+}
+
+#[tokio::test]
+async fn an_admin_cannot_cancel_someone_elses_ticket() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let bob = app.token_for("bob").await;
+    let admin = app.token_for("admin").await;
+    let id = create_ticket(&app, &bob, "Lego Star Wars").await;
+
+    let (status, body) = app
+        .post_empty(&format!("/api/v1/tickets/{id}/cancel"), Some(&admin))
+        .await;
+
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["error"]["code"], "NOT_FOUND");
+
+    let (_, view) = app.get(&format!("/api/v1/tickets/{id}"), Some(&bob)).await;
+    assert_eq!(view["status"], "PENDING");
+}
+
+#[tokio::test]
+async fn an_admin_may_cancel_a_ticket_they_own() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let admin = app.token_for("admin").await;
+    let id = create_ticket(&app, &admin, "Dad's own request").await;
+
+    let (status, body) = app
+        .post_empty(&format!("/api/v1/tickets/{id}/cancel"), Some(&admin))
+        .await;
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["status"], "CANCELLED");
+}
+
+#[tokio::test]
+async fn cancelling_a_missing_ticket_gets_404() {
+    let Some(app) = common::app().await else {
+        return;
+    };
+
+    let bob = app.token_for("bob").await;
+    let missing = uuid::Uuid::new_v4();
+
+    let (status, body) = app
+        .post_empty(&format!("/api/v1/tickets/{missing}/cancel"), Some(&bob))
+        .await;
+
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["error"]["code"], "NOT_FOUND");
+}
