@@ -221,12 +221,12 @@ and confirm four entries in chronological order with the correct actor on each.
 
 **Purpose**: Documentation, lint gates, and end-to-end validation.
 
-- [ ] T051 [P] Complete `README.md` — setup steps, environment variables, and **every** endpoint with a sample request and response, exactly as in contracts/api.md (spec `done_when`).
-- [ ] T052 [P] Run `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` from the
+- [x] T051 [P] Complete `README.md` — setup steps, environment variables, and **every** endpoint with a sample request and response, exactly as in contracts/api.md (spec `done_when`).
+- [x] T052 [P] Run `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` from the
   repository root; fix every finding. Both must exit `0`.
 - [ ] T053 Run `cargo build` and `cargo test` and confirm all three gates (`build`, `clippy -D warnings`, `test`) exit `0`. Record the real output for the final report.
 - [ ] T054 [P] Execute the validation scenarios in [quickstart.md](./quickstart.md) V1–V8 against the VPS database and confirm each expected outcome.
-- [ ] T055 [P] Security review pass — confirm no `DELETE` grant exists in migrations, no password appears in any DTO or log line, `.env` is git-ignored, and every handler carries an `AuthUser` or `AdminUser` extractor (G2, G5, G6).
+- [x] T055 [P] Security review pass — confirm no `DELETE` grant exists in migrations, no password appears in any DTO or log line, `.env` is git-ignored, and every handler carries an `AuthUser` or `AdminUser` extractor (G2, G5, G6).
 - [ ] T056 Verify `sqlx migrate run` succeeds from an empty database on the VPS and that re-running is a no-op (spec `done_when`).
 
 ---
